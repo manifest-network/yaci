@@ -31,6 +31,9 @@ jobs:
       - name: Download modules
         run: go mod download
 
+      - name: Test Manifest metrics collectors
+        run: go test -race -tags manifest ./internal/metrics/...
+
       - name: Run coverage
         run: make coverage
 
