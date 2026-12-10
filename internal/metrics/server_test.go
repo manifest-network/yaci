@@ -4,11 +4,11 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"regexp"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"github.com/manifest-network/yaci/internal/metrics"
@@ -16,15 +16,25 @@ import (
 )
 
 func TestCreateMetricsServer(t *testing.T) {
+	registerer, gatherer := prometheus.DefaultRegisterer, prometheus.DefaultGatherer
+	registry := prometheus.NewRegistry()
+	prometheus.DefaultRegisterer, prometheus.DefaultGatherer = registry, registry
+	t.Cleanup(func() {
+		prometheus.DefaultRegisterer, prometheus.DefaultGatherer = registerer, gatherer
+	})
+
 	t.Run("StartServer", func(t *testing.T) {
-		db, mock, err := sqlmock.New()
+		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 		require.NoError(t, err)
 		defer db.Close()
 
-		mock.ExpectQuery(regexp.QuoteMeta(collectors.TotalTransactionCountQuery)).
+		// Prometheus scrapes the registered collectors concurrently.
+		mock.MatchExpectationsInOrder(false)
+		mock.ExpectQuery(collectors.TotalTransactionCountQuery).
 			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(28))
-		mock.ExpectQuery(regexp.QuoteMeta(collectors.TotalUniqueAddressesQuery)).
+		mock.ExpectQuery(collectors.TotalUniqueAddressesQuery).WithArgs("manifest1%", 9).
 			WillReturnRows(sqlmock.NewRows([]string{"user_count", "group_count"}).AddRow(2, 2))
+		expectManifestCollectorQueries(mock)
 
 		server, err := metrics.CreateMetricsServer(db, "manifest", "127.0.0.1:2112")
 		require.NoError(t, err)
